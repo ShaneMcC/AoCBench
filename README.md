@@ -13,7 +13,7 @@ There is additionally `inputMatrix.php` which will attempt to run each participa
  - Check out the code somewhere.
  - Configure `config.local.php` (See `Configuration` section)
  - Cron `checkRun.sh` every minute (This will look for a `.doRun` file to know when to run, and handle not clobbering existing runs)
- - Either cron `checkScheduledUpdates.php` (and enable appropriate configuration options) or periodically touch a `.doRun` file to actually schedule the runs
+ - Either run `checkScheduledUpdates.php` (and enable appropriate configuration options, see `Scheduling runs`) or periodically touch a `.doRun` file to actually schedule the runs
  - Make `www` available via a web server.
 
 ## Configuration
@@ -54,6 +54,25 @@ When benchmarking, the following happens per-participant:
 For the input matrix, the process is mostly the same, however `cmd` will only be run once-per-input to test against.
 
 Like with benchmarking, it's possible that a container may be re-used for multiple days/inputs, or may just be used for a single execution. `runonce`, `prerun` and `cmd` will still be run in the expected orders as required.
+
+## Scheduling runs
+
+A run happens when `checkRun.sh` finds a `.doRun` file. With `$enableScheduledUpdates` set, `checkScheduledUpdates.php` listens on RabbitMQ and creates it when `www/scheduleUpdate.php` asks for a run.
+
+What `scheduleUpdate.php` does depends on `$scheduleMode`:
+ - `smart` (default): a push request is passed to the runner, which schedules every instance the push affects. Other requests do nothing.
+ - `selftrigger`: any request schedules the instance in the URL.
+ - `both`: both of the above.
+
+Adding `?force` to the URL always schedules just that instance, e.g. `https://example.com/aocbench2025/scheduleUpdate.php?force`.
+
+A push request is either:
+ - A push webhook from GitHub, GitLab or Forgejo/Gitea (JSON, or form-encoded with a `payload` field). One webhook per repo is enough: it can point at any instance's `scheduleUpdate.php`.
+ - URL parameters: `?repo=<url>[&branch=<name>][&commit=<sha>]`. Without `branch`, any push to the participant's tracked branch counts; without `commit`, the latest commit on that branch is used.
+
+An instance is affected if a participant uses that repo, the push is to the branch it tracks, and the files changed since the version last benchmarked include its day paths, input or answer files, or common files (see `daypath`, `inputfile`, `answerfile` and `common` below). When that can't be worked out (the repo isn't cloned yet, the instance is running, a fetch fails, history was rewritten) the instance runs anyway.
+
+To check by hand whether a push would affect an instance, run `checkPush.php` in its directory, e.g. `./checkPush.php --repo https://github.com/ShaneMcC/aoc-2025 --commit <sha>`. It exits 0 if affected, 1 if not; `--help` lists the other options.
 
 ## Repo Requirements
 All repos need a `.aocbench.yaml` file in them to tell us how to run.

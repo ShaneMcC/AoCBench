@@ -20,9 +20,25 @@
 	[$myQueue] = $channel->queue_declare('', false, false, true, false);
 	$channel->queue_bind($myQueue, 'events', '#');
 	$channel->basic_consume($myQueue, '', false, true, false, false, function ($msg) {
+		global $instanceid;
+
 		$m = json_decode($msg->body, true);
-		echo date('r'), ' - Got run request for instanceid: ', $m['instance'], "\n";
-		handleScheduledUpdate($m['instance']);
+		if (!is_array($m)) { return; }
+
+		$event = $m['event'] ?? 'run-instance';
+		if ($event == 'run-instance' && isset($m['instance'])) {
+			echo date('r'), ' - Got run request for instanceid: ', $m['instance'], "\n";
+			handleScheduledUpdate($m['instance']);
+		} else if ($event == 'push' && !empty($m['repos'])) {
+			echo date('r'), ' - Got push for: ', implode(', ', $m['repos']), "\n";
+			$affected = getPushAffectedParticipants($m);
+			foreach ($affected as $name => $reason) {
+				echo "\t", $name, ': ', $reason, "\n";
+			}
+			if (!empty($affected)) {
+				handleScheduledUpdate($instanceid);
+			}
+		}
 	});
 
 	while ($channel->is_consuming() && $channel->is_open()) {

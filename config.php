@@ -55,6 +55,16 @@
 	$rabbitmq['password'] = 'aocbench';
 	$rabbitmq['vhost'] = 'aocbench';
 
+	// What www/scheduleUpdate.php does with a request:
+	//   'smart'       - Push requests (a GitHub/GitLab/Forgejo push webhook, or
+	//                   ?repo=<url>[&branch=<name>][&commit=<sha>]) schedule every
+	//                   instance the push affects, as decided by checkPush.php on
+	//                   the runner. Anything else does nothing.
+	//   'selftrigger' - Any request schedules the instance in the URL.
+	//   'both'        - Both of the above.
+	// ?force always schedules just the instance in the URL.
+	$scheduleMode = 'smart';
+
 	$yamlParser = 'Symphony';
 
 	// Local configuration.
