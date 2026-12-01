@@ -1232,8 +1232,8 @@
 			$hyperfineShell = $this->getAOCBenchConfig($day)['hyperfineshell'] ?? False;
 			$cmd = $this->getValueWithReplacements('cmd', $day);
 			$cmdWrapped = escapeshellarg($cmd);
-			$workdir = $this->getValueWithReplacements('workdir', $day) ?? $this->getAOCBenchConfig($day)['code'];
-			$codedir = $this->getAOCBenchConfig($day)['code'];
+			$workdir = $this->getValueWithReplacements('workdir', $day) ?? $this->getCodeDir($day);
+			$codedir = $this->getCodeDir($day);
 			$canary = $this->getCanary();
 			$hyperfineOutput = '/tmp/' . uniqid('aocbench-hyperfine-', true) . '.csv';
 			$singleCmd = '';
