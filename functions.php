@@ -579,6 +579,12 @@
 	function getParticipantWatchedPaths($participant) {
 		$hasCommonFiles = method_exists($participant, 'getCommonFiles');
 		$paths = $hasCommonFiles ? $participant->getCommonFiles() : [];
+		if ($participant instanceof V2Participant) {
+			// Config changes are versioned per-day by getConfigVersion(),
+			// but we still need to run to find out which days changed.
+			$paths[] = '.aocbench.yaml';
+			$paths[] = '.aocbench.yml';
+		}
 		for ($day = 1; $day <= 25; $day++) {
 			// Per-day overrides may have their own common files.
 			if ($hasCommonFiles) {

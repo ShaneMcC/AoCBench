@@ -1211,10 +1211,26 @@
 			if ($dockerFile != null) {
 				$common[] = $dockerFile;
 			}
-			$common[] = './.aocbench.yaml';
-			$common[] = './.aocbench.yml';
 
 			return $common;
+		}
+
+		/**
+		 * Get a version for the config used for the given day.
+		 *
+		 * This is used rather than the git version of the config file so that
+		 * changes to overrides for one year or day don't change every other.
+		 *
+		 * @param int $day Day number.
+		 * @return String Config version.
+		 */
+		public function getConfigVersion($day) {
+			$config = $this->getAOCBenchConfig($day);
+			// These don't affect how the day is run.
+			unset($config['overrides'], $config['author'], $config['language']);
+			ksort($config);
+
+			return sprintf('%08x', crc32(json_encode($config)));
 		}
 
 		private function getCanary() {
@@ -1468,7 +1484,7 @@
 				$commonVersion = $versionPrefix . ':' . $commonVersion;
 			}
 
-			return $commonVersion.':'.$dayVersion;
+			return $commonVersion.':'.$dayVersion.':'.$this->getConfigVersion($day);
 		}
 
 		/**
