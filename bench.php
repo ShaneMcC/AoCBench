@@ -331,10 +331,10 @@
 			unset($thisDay['hyperfine']);
 			$failedRun = false;
 			$saveResult = false;
-			$allowHyperfine = !$noHyperfine && ($participant instanceof V2Participant) && $participant->useHyperfine();
+			$allowHyperfine = !$noHyperfine && ($participant instanceof V2Participant) && $participant->useHyperfine($day);
 
 			if ($participant instanceof V2Participant) {
-				$thisDay['image'] = $participant->getImageInfo();
+				$thisDay['image'] = $participant->getImageInfo($day);
 			}
 
 			$lastRunTime = 0;

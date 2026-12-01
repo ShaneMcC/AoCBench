@@ -577,8 +577,13 @@
 	 * @return Array of paths, which may be globs.
 	 */
 	function getParticipantWatchedPaths($participant) {
-		$paths = method_exists($participant, 'getCommonFiles') ? $participant->getCommonFiles() : [];
+		$hasCommonFiles = method_exists($participant, 'getCommonFiles');
+		$paths = $hasCommonFiles ? $participant->getCommonFiles() : [];
 		for ($day = 1; $day <= 25; $day++) {
+			// Per-day overrides may have their own common files.
+			if ($hasCommonFiles) {
+				$paths = array_merge($paths, $participant->getCommonFiles($day));
+			}
 			$dayFile = $participant->getDayFilename($day);
 			$paths[] = $dayFile;
 			// WIP markers next to a day file (see Participant::isWIP()). Ones

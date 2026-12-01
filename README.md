@@ -190,6 +190,23 @@ inputfile: "%day%/input.txt"
 ### This file may be within a submodule, but if it is, the inputfile must also be part of the same submodule.
 ### Default: `%day%/answers.txt`
 answerfile: "%day%/answers.txt"
+
+### Per-year or per-day overrides, for repos with multiple years in.
+### Keys are either a year (eg `2026`) to override a whole year, or a year and day (eg `2025-10`)
+### to override a single day. Only overrides matching the year being run are used.
+### Any option above other than `version` can be overridden. Each overridden option replaces the
+### existing value entirely (lists are not merged). Year overrides are applied first, then day overrides.
+### Setting `dockerfile` in an override without also setting `image` will ignore any inherited `image`.
+### Default: none
+# overrides:
+#   2025-10:
+#     language: Python
+#     image: python:3.12
+#     cmd: python scenario.py
+#   2026:
+#     language: Python
+#     image: python:3.14
+#     cmd: python scenario.py
 ```
 
 Options marked with a `[%]` will allow variable replacements:

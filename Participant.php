@@ -525,6 +525,7 @@
 
 	class V2Participant extends Participant {
 		private $yaml = null;
+		private $dayConfig = [];
 		private $canary = null;
 		private $imageInfo = null;
 
@@ -575,6 +576,8 @@
 		 *               and $messages is an array of issues found.
 		 */
 		public function validateConfig() {
+			global $leaderboardYear;
+
 			$state = 'ok';
 			$messages = [];
 
@@ -600,6 +603,7 @@
 				'common',       // Optional string or array of strings
 				'inputfile',    // Optional string with replacements
 				'answerfile',   // Optional string with replacements
+				'overrides',    // Optional map of year or year-day to config
 			];
 
 			// Check if config file exists
@@ -659,6 +663,100 @@
 				return ['error', array_merge($messages, ['Config is empty after parsing.'])];
 			}
 
+			[$configState, $configMessages] = $this->validateConfigValues($config, $validFields);
+			$state = $this->worstConfigState($state, $configState);
+			$messages = array_merge($messages, $configMessages);
+
+			// Validate overrides, for all years not just the current one.
+			//
+			// Only issues that an override adds are reported for it, and issues
+			// in overrides for other years are only ever warnings as they don't
+			// affect this year.
+			if (isset($config['overrides'])) {
+				$overrides = $config['overrides'];
+				if (!is_array($overrides)) {
+					if ($state === 'ok') { $state = 'warning'; }
+					$messages[] = "Field 'overrides' must be a map of year or year-day to config. This field will be ignored.";
+					$overrides = [];
+				}
+
+				$yearOverrides = [];
+				foreach ($overrides as $key => $override) {
+					$parsed = $this->parseOverrideKey($key);
+					if ($parsed !== null && $parsed[1] === null && is_array($override)) {
+						$yearOverrides[$parsed[0]] = $override;
+					}
+				}
+
+				foreach ($overrides as $key => $override) {
+					$prefix = "overrides.$key: ";
+					$parsed = $this->parseOverrideKey($key);
+					if ($parsed === null) {
+						if ($state === 'ok') { $state = 'warning'; }
+						$messages[] = "Override key '$key' is not valid. Expected a year (eg '2025') or year-day (eg '2025-10'). This override will be ignored.";
+						continue;
+					}
+					if (!is_array($override)) {
+						if ($state === 'ok') { $state = 'warning'; }
+						$messages[] = $prefix . "Override must be a map of config fields. This override will be ignored.";
+						continue;
+					}
+					foreach (['version', 'overrides'] as $field) {
+						if (isset($override[$field])) {
+							if ($state === 'ok') { $state = 'warning'; }
+							$messages[] = $prefix . "Field '$field' can not be overridden. This field will be ignored.";
+						}
+					}
+
+					$isCurrentYear = ($parsed[0] == $leaderboardYear);
+
+					// The current year's override is already part of $config.
+					if ($isCurrentYear && $parsed[1] === null) { continue; }
+
+					$parentConfig = $this->getAOCBenchConfig(false);
+					if ($parsed[1] !== null && isset($yearOverrides[$parsed[0]])) {
+						$parentConfig = $this->applyOverride($parentConfig, $yearOverrides[$parsed[0]]);
+					}
+					$overrideConfig = $this->applyOverride($parentConfig, $override);
+
+					[$overrideState, $overrideMessages] = $this->validateConfigValues($overrideConfig, $validFields);
+					[, $parentMessages] = $this->validateConfigValues($parentConfig, $validFields);
+					$newMessages = array_diff($overrideMessages, $parentMessages, $configMessages);
+					if (empty($newMessages)) { continue; }
+
+					$state = $this->worstConfigState($state, ($isCurrentYear || $overrideState === 'ok') ? $overrideState : 'warning');
+					foreach ($newMessages as $m) {
+						$messages[] = $prefix . $m;
+					}
+				}
+			}
+
+			if (empty($messages)) {
+				$messages[] = 'Config is valid.';
+			}
+
+			return [$state, $messages];
+		}
+
+		/**
+		 * Get the worst of two validation states.
+		 */
+		private function worstConfigState($a, $b) {
+			$order = ['ok' => 0, 'warning' => 1, 'error' => 2];
+			return $order[$a] >= $order[$b] ? $a : $b;
+		}
+
+		/**
+		 * Validate the values in a (resolved) config.
+		 *
+		 * @param Array $config Config to validate.
+		 * @param Array $validFields Known valid fields.
+		 * @return Array [$state, $messages] for issues found.
+		 */
+		private function validateConfigValues($config, $validFields) {
+			$state = 'ok';
+			$messages = [];
+
 			// Check for unknown fields
 			foreach (array_keys($config) as $field) {
 				if (!in_array($field, $validFields)) {
@@ -683,7 +781,7 @@
 
 			// Check that either image or dockerfile can be resolved
 			if (!isset($config['image'])) {
-				$dockerfile = $this->getDockerfile();
+				$dockerfile = $this->findDockerfile($config);
 				if ($dockerfile === null) {
 					$state = 'error';
 					$messages[] = "Neither 'image' is specified nor can a Dockerfile be found.";
@@ -825,38 +923,165 @@
 				}
 			}
 
-			if (empty($messages)) {
-				$messages[] = 'Config is valid.';
-			}
-
 			return [$state, $messages];
 		}
 
-		public function useHyperfine() {
-			return $this->getAOCBenchConfig()['hyperfine'] ?? true;
+		public function useHyperfine($day = null) {
+			return $this->getAOCBenchConfig($day)['hyperfine'] ?? true;
 		}
 
 		public function getAOCBenchConfigOverride($config) {
 			return $config;
 		}
 
-		public function getAOCBenchConfig() {
+		/**
+		 * Parse an `overrides` key.
+		 *
+		 * @param mixed $key Key from the overrides block.
+		 * @return Array|null [$year, $day] ($day is null for whole-year overrides) or null if invalid.
+		 */
+		private function parseOverrideKey($key) {
+			if (!preg_match('#^([0-9]{4})(?:-([0-9]{1,2}))?$#', (string)$key, $m)) { return null; }
+			$day = isset($m[2]) ? (int)$m[2] : null;
+			if ($day !== null && ($day < 1 || $day > 25)) { return null; }
+
+			return [(int)$m[1], $day];
+		}
+
+		/**
+		 * Apply an override block on top of a config.
+		 *
+		 * @param Array $config Config to apply to.
+		 * @param Array $override Override block.
+		 * @return Array New config.
+		 */
+		private function applyOverride($config, $override) {
+			unset($override['version'], $override['overrides']);
+
+			// image takes priority over dockerfile, so don't let an inherited
+			// image hide a dockerfile set by the override.
+			if (isset($override['dockerfile']) && !isset($override['image'])) {
+				unset($config['image']);
+			}
+
+			return array_merge($config, $override);
+		}
+
+		/**
+		 * Get the override blocks that apply to the current year, in the
+		 * order they should be applied.
+		 *
+		 * @param int|null $day Day number, or null for just the whole-year overrides.
+		 * @return Array of override blocks.
+		 */
+		private function getMatchingOverrides($day) {
+			global $leaderboardYear;
+
+			$overrides = $this->getAOCBenchConfig(false)['overrides'] ?? [];
+			if (!is_array($overrides)) { return []; }
+
+			$yearOverrides = [];
+			$dayOverrides = [];
+			foreach ($overrides as $key => $override) {
+				$parsed = $this->parseOverrideKey($key);
+				if ($parsed === null || !is_array($override) || $parsed[0] != $leaderboardYear) { continue; }
+
+				if ($parsed[1] === null) {
+					$yearOverrides[] = $override;
+				} else if ($day !== null && $parsed[1] == $day) {
+					$dayOverrides[] = $override;
+				}
+			}
+
+			return array_merge($yearOverrides, $dayOverrides);
+		}
+
+		/**
+		 * Get the days in the current year that have their own override.
+		 *
+		 * @return Array of day numbers.
+		 */
+		private function getOverriddenDays() {
+			global $leaderboardYear;
+
+			$days = [];
+			$overrides = $this->getAOCBenchConfig(false)['overrides'] ?? [];
+			if (!is_array($overrides)) { return []; }
+
+			foreach ($overrides as $key => $override) {
+				$parsed = $this->parseOverrideKey($key);
+				if ($parsed !== null && $parsed[1] !== null && $parsed[0] == $leaderboardYear) {
+					$days[] = $parsed[1];
+				}
+			}
+
+			return array_values(array_unique($days));
+		}
+
+		/**
+		 * Get the config for this participant.
+		 *
+		 * @param int|null|false $day Day to get the config for. null gives the
+		 *                            config for the year as a whole, false gives
+		 *                            the config without any overrides applied.
+		 * @return Array Config.
+		 */
+		public function getAOCBenchConfig($day = null) {
 			if ($this->yaml === null) {
 				$filename = $this->getConfigFilePath();
 				$this->yaml = $this->getAOCBenchConfigOverride($filename !== null ? yaml_decode_file($filename) : []);
+				if (!is_array($this->yaml)) { $this->yaml = []; }
+				$this->dayConfig = [];
 			}
 
-			return $this->yaml;
+			if ($day === false) { return $this->yaml; }
+
+			$cacheKey = $day ?? 'year';
+			if (!isset($this->dayConfig[$cacheKey])) {
+				$config = $this->yaml;
+				foreach ($this->getMatchingOverrides($day) as $override) {
+					$config = $this->applyOverride($config, $override);
+				}
+				$this->dayConfig[$cacheKey] = $config;
+			}
+
+			return $this->dayConfig[$cacheKey];
 		}
 
-		function getLanguage() { return $this->getAOCBenchConfig()['language'] ?? ''; }
+		/**
+		 * Language for participant.
+		 *
+		 * Without a day, this includes the languages of any per-day overrides
+		 * for the current year.
+		 *
+		 * @param int|null $day Day number.
+		 * @return String|Array Language(s) for participant
+		 */
+		function getLanguage($day = null) {
+			if ($day !== null) { return $this->getAOCBenchConfig($day)['language'] ?? ''; }
+
+			$languages = [];
+			foreach (array_merge([null], $this->getOverriddenDays()) as $d) {
+				$lang = $this->getAOCBenchConfig($d)['language'] ?? [];
+				foreach ((is_array($lang) ? $lang : [$lang]) as $l) {
+					if (!empty($l) && !in_array($l, $languages)) { $languages[] = $l; }
+				}
+			}
+
+			if (empty($languages)) { return ''; }
+			return count($languages) == 1 ? $languages[0] : $languages;
+		}
 
 		final function getRunCommand($day) {
 			/* Do Nothing, but don't allow this to be overridden anymore. */
 		}
 
-		public function getDockerfile() {
-			$locations = $this->getAOCBenchConfig()['dockerfile'] ?? [];
+		public function getDockerfile($day = null) {
+			return $this->findDockerfile($this->getAOCBenchConfig($day));
+		}
+
+		private function findDockerfile($config) {
+			$locations = $config['dockerfile'] ?? [];
 
 			if (empty($locations)) {
 				$locations[] = '.docker/Dockerfile';
@@ -878,11 +1103,11 @@
 			return null;
 		}
 
-		public final function getDockerImageName() {
-			$imageName = $this->getAOCBenchConfig()['image'] ?? null;
+		public final function getDockerImageName($day = null) {
+			$imageName = $this->getAOCBenchConfig($day)['image'] ?? null;
 
 			if ($imageName == null) {
-				$dockerFile = $this->getDockerfile();
+				$dockerFile = $this->getDockerfile($day);
 				if ($dockerFile != null) {
 					$imageName = 'aocbench-' . strtolower($this->getDirName(false)) . '-' . crc32($this->getRepo()) . ':' . crc32($dockerFile) . '-' . filemtime($dockerFile);
 				}
@@ -894,22 +1119,48 @@
 		/**
 		 * Prepare this participant.
 		 *
-		 * This will build the required docker container for the participant.
+		 * This will build the required docker container(s) for the participant,
+		 * including any needed by per-day overrides.
 		 */
 		public function prepare() {
+			$this->imageInfo = [];
+			foreach (array_merge([null], $this->getOverriddenDays()) as $day) {
+				$imageName = $this->getDockerImageName($day);
+				if ($imageName == null || isset($this->imageInfo[$imageName])) { continue; }
+
+				$result = $this->prepareImage($day);
+				if (!is_array($result) || !isset($result['info'])) { return $result; }
+				$this->imageInfo[$imageName] = $result['info'];
+			}
+
+			// Create temporary storage directory.
+			if (!file_exists('./.aocbench_run/')) {
+				mkdir('./.aocbench_run/');
+			}
+
+			return true;
+		}
+
+		/**
+		 * Pull or build the docker image for the given day.
+		 *
+		 * @param int|null $day Day number.
+		 * @return Array ['info' => imageInfo] on success, or build output on failure.
+		 */
+		private function prepareImage($day) {
 			global $runDebugMode;
 
-			$this->imageInfo = [];
-			$imageName = $this->getAOCBenchConfig()['image'] ?? null;
-			$dockerFile = $this->getDockerfile();
+			$imageInfo = [];
+			$imageName = $this->getAOCBenchConfig($day)['image'] ?? null;
+			$dockerFile = $this->getDockerfile($day);
 			if ($imageName != null) {
 				exec('docker pull ' . escapeshellarg($imageName) . ' >/dev/null 2>&1');
-				$this->imageInfo['image'] = $imageName;
-				$this->imageInfo['hash'] = exec('docker image inspect ' . escapeshellarg($imageName) . ' --format "{{.Id}}" 2>&1');
+				$imageInfo['image'] = $imageName;
+				$imageInfo['hash'] = exec('docker image inspect ' . escapeshellarg($imageName) . ' --format "{{.Id}}" 2>&1');
 			}
 
 			if ($imageName == null && $dockerFile != null) {
-				$imageName = $this->getDockerImageName();
+				$imageName = $this->getDockerImageName($day);
 				$out = [];
 				$ret = -1;
 				exec('docker image inspect ' . escapeshellarg($imageName) . ' >/dev/null 2>&1', $out, $ret);
@@ -927,16 +1178,11 @@
 					chdir($pwd);
 				}
 
-				$this->imageInfo['dockerfile'] = $dockerFile;
-				$this->imageInfo['imageName'] = $imageName;
+				$imageInfo['dockerfile'] = $dockerFile;
+				$imageInfo['imageName'] = $imageName;
 			}
 
-			// Create temporary storage directory.
-			if (!file_exists('./.aocbench_run/')) {
-				mkdir('./.aocbench_run/');
-			}
-
-			return true;
+			return ['info' => $imageInfo];
 		}
 
 		/**
@@ -949,17 +1195,18 @@
 			exec('git submodule foreach git clean -fx 2>&1', $out, $ret);
 		}
 
-		public function getImageInfo() {
-			return $this->imageInfo;
+		public function getImageInfo($day = null) {
+			if ($this->imageInfo === null) { return null; }
+			return $this->imageInfo[$this->getDockerImageName($day)] ?? [];
 		}
 
-		public function getCodeDir() { return $this->getAOCBenchConfig()['code'] ?? '/code'; }
-		public function getPersistence() { return $this->getAOCBenchConfig()['persistence'] ?? []; }
-		public function getEnvironment() { return $this->getAOCBenchConfig()['environment'] ?? []; }
-		public function getCommonFiles() {
-			$common = $this->getAOCBenchConfig()['common'] ?? [];
+		public function getCodeDir($day = null) { return $this->getAOCBenchConfig($day)['code'] ?? '/code'; }
+		public function getPersistence($day = null) { return $this->getAOCBenchConfig($day)['persistence'] ?? []; }
+		public function getEnvironment($day = null) { return $this->getAOCBenchConfig($day)['environment'] ?? []; }
+		public function getCommonFiles($day = null) {
+			$common = $this->getAOCBenchConfig($day)['common'] ?? [];
 			if (!is_array($common)) { $common = [$common]; }
-			$dockerFile = $this->getDockerfile();
+			$dockerFile = $this->getDockerfile($day);
 
 			if ($dockerFile != null) {
 				$common[] = $dockerFile;
@@ -982,11 +1229,11 @@
 
 			$prerun = $this->getValueWithReplacements('prerun', $day);
 			$runOnce = $this->getValueWithReplacements('runonce', $day);
-			$hyperfineShell = $this->getAOCBenchConfig()['hyperfineshell'] ?? False;
+			$hyperfineShell = $this->getAOCBenchConfig($day)['hyperfineshell'] ?? False;
 			$cmd = $this->getValueWithReplacements('cmd', $day);
 			$cmdWrapped = escapeshellarg($cmd);
-			$workdir = $this->getValueWithReplacements('workdir', $day) ?? $this->getAOCBenchConfig()['code'];
-			$codedir = $this->getAOCBenchConfig()['code'];
+			$workdir = $this->getValueWithReplacements('workdir', $day) ?? $this->getAOCBenchConfig($day)['code'];
+			$codedir = $this->getAOCBenchConfig($day)['code'];
 			$canary = $this->getCanary();
 			$hyperfineOutput = '/tmp/' . uniqid('aocbench-hyperfine-', true) . '.csv';
 			$singleCmd = '';
@@ -1074,7 +1321,7 @@
 						RUNSCRIPT;
 
 				case 'bulkinput':
-					$inputFile = $this->getCodeDir() . '/' . $this->getInputFilename($day);
+					$inputFile = $this->getCodeDir($day) . '/' . $this->getInputFilename($day);
 					if ($this->isValidFilePath($this->getInputFilename($day))) {
 						// Allow the script to override it.
 						chmod($this->getInputFilename($day), 0777);
@@ -1154,7 +1401,7 @@
 			$replacements['%zeroday%'] = sprintf('%02d', $day);
 			$replacements['%dayzero%'] = sprintf('%02d', $day);
 			if ($includeInput) {
-				$replacements['%input%'] = $this->getCodeDir() . '/' . $this->getInputFilename($day);
+				$replacements['%input%'] = $this->getCodeDir($day) . '/' . $this->getInputFilename($day);
 			}
 
 			return $replacements;
@@ -1166,7 +1413,7 @@
 		}
 
 		private function getValueWithReplacements($value, $day) {
-			$config = $this->getAOCBenchConfig();
+			$config = $this->getAOCBenchConfig($day);
 			if (isset($config[$value])) {
 				return $this->doReplacements($config[$value], $day, !in_array($value, ['daypath', 'inputfile', 'answerfile']));
 			}
@@ -1213,10 +1460,10 @@
 		}
 
 		public function getDayVersion($day) {
-			$commonVersion = $this->getGitVersion($this->getCommonFiles());
+			$commonVersion = $this->getGitVersion($this->getCommonFiles($day));
 			$dayVersion = $this->getGitVersion($this->getDayFilename($day));
 
-			$versionPrefix = $this->getAOCBenchConfig()['versionprefix'] ?? '';
+			$versionPrefix = $this->getAOCBenchConfig($day)['versionprefix'] ?? '';
 			if (!empty($versionPrefix)) {
 				$commonVersion = $versionPrefix . ':' . $commonVersion;
 			}
@@ -1287,13 +1534,13 @@
 
 			if (!is_array($opts)) { $opts = []; }
 
-			if (($this->getAOCBenchConfig()['version'] ?? '') != "1") {
-				return [1, [$errorSection => ['AoCBench Error: Unknown config file version (Got: "' . $this->getAOCBenchConfig()['version'] . '" - Wanted: "1").']]];
+			if (($this->getAOCBenchConfig($day)['version'] ?? '') != "1") {
+				return [1, [$errorSection => ['AoCBench Error: Unknown config file version (Got: "' . $this->getAOCBenchConfig($day)['version'] . '" - Wanted: "1").']]];
 			}
 
-			$imageName = $this->getDockerImageName();
+			$imageName = $this->getDockerImageName($day);
 			if ($imageName == null) {
-				$dockerFile = $this->getDockerfile();
+				$dockerFile = $this->getDockerfile($day);
 				if ($dockerFile == null) {
 					return [1, [$errorSection => ['AoCBench Error: Unable to find docker file.']]];
 				}
@@ -1325,7 +1572,7 @@
 				chmod($fullPath, 0777);
 			}
 
-			$hyperfineMountSource = file_exists($localHyperfine) && $this->useHyperfine() === true ? $localHyperfine : null;
+			$hyperfineMountSource = file_exists($localHyperfine) && $this->useHyperfine($day) === true ? $localHyperfine : null;
 			if (!empty($localBashStatic) && file_exists($localBashStatic)) {
 				$bashMountSource = $localBashStatic;
 			} else if (file_exists('/usr/bin/bash-static')) {
@@ -1338,15 +1585,15 @@
 
 			$dockerMountPWD = $pwd;
 			$cmd = 'docker run --init --rm ';
-			if ($scriptType != 'shell' || !($this->getAOCBenchConfig()['notty'] ?? false)) {
+			if ($scriptType != 'shell' || !($this->getAOCBenchConfig($day)['notty'] ?? false)) {
 				$cmd .= ' -it';
 			}
 			$cmd .= ' --name ' . escapeshellarg($containerName);
 			$cmd .= ' --entrypoint ' . '/aocbench.sh';
 
-			$cmd .= ' -v ' . escapeshellarg($dockerMountPWD . ':' . $this->getCodeDir());
+			$cmd .= ' -v ' . escapeshellarg($dockerMountPWD . ':' . $this->getCodeDir($day));
 
-			foreach ($this->getPersistence() as $location) {
+			foreach ($this->getPersistence($day) as $location) {
 				if (str_starts_with($location, '/.aocbench_run')) { continue; }
 
 				$location = $this->doReplacements($location, $day);
@@ -1366,7 +1613,7 @@
 			}
 			$cmd .= ' -v ' . escapeshellarg($dockerMountPWD . '/' . $runScriptFilename . ':/aocbench.sh');
 
-			foreach ($this->getEnvironment() as $env) {
+			foreach ($this->getEnvironment($day) as $env) {
 				$env = explode('=', $env, 2);
 				$env[1] = $this->doReplacements($env[1] ?? '', $day);
 				$cmd .= ' -e ' . escapeshellarg(implode('=', $env));
