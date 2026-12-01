@@ -579,7 +579,14 @@
 	function getParticipantWatchedPaths($participant) {
 		$paths = method_exists($participant, 'getCommonFiles') ? $participant->getCommonFiles() : [];
 		for ($day = 1; $day <= 25; $day++) {
-			$paths[] = $participant->getDayFilename($day);
+			$dayFile = $participant->getDayFilename($day);
+			$paths[] = $dayFile;
+			// WIP markers next to a day file (see Participant::isWIP()). Ones
+			// inside a day directory are already covered by the directory.
+			if (is_scalar($dayFile)) {
+				$paths[] = $dayFile . '.wip';
+				$paths[] = $dayFile . '.nobench';
+			}
 			$paths[] = $participant->getInputFilename($day);
 			$paths[] = $participant->getInputAnswerFilename($day);
 		}
