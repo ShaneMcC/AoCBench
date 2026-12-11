@@ -100,11 +100,19 @@ language: PHP
 # versionprefix: "1"
 
 ### Path to Dockerfile to build image
-### The image will be rebuilt if this file changes.
+### The image will be rebuilt if this file (or any `buildfiles`) changes.
 ### This should just produce an environment that can compile/run the code
 ### (and can be reused every day), it should not compile the code itself
 ### Default: none - Must be specified if image is not.
 dockerfile: "docker/Dockerfile"
+
+### Additional files that should trigger the image to be rebuilt when they change, such as
+### files that the Dockerfile copies into the image. Any entry can be a file or directory.
+### Paths are relative to the repo root. These also count as common files (see `common` below).
+### Ignored if `image` is used.
+### Default: none
+# buildfiles:
+#  - docker/requirements.txt
 
 ### Or image (this takes priority, same idea as above)
 ### Default: none - Must be specified if dockerfile is not.
