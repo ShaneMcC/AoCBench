@@ -588,6 +588,7 @@
 				'language',     // Optional string
 				'versionprefix', // Optional string
 				'dockerfile',   // Optional string or array of strings
+				'buildfiles',   // Optional string or array of strings
 				'image',        // Optional string (required if no dockerfile)
 				'code',         // Optional string, default /code
 				'persistence',  // Optional array of absolute paths
@@ -891,20 +892,20 @@
 				}
 			}
 
-			// Validate common (can be string or array of strings)
-			if (isset($config['common'])) {
-				if (is_string($config['common'])) {
-					// OK
-				} else if (is_array($config['common'])) {
-					foreach ($config['common'] as $idx => $c) {
+			// Validate common and buildfiles (can be string or array of strings)
+			foreach (['common' => 'Common', 'buildfiles' => 'Buildfiles'] as $field => $label) {
+				if (!isset($config[$field]) || is_string($config[$field])) { continue; }
+
+				if (is_array($config[$field])) {
+					foreach ($config[$field] as $idx => $c) {
 						if (!is_string($c)) {
 							$state = 'error';
-							$messages[] = "Common entry $idx is not a string.";
+							$messages[] = "$label entry $idx is not a string.";
 						}
 					}
 				} else {
 					$state = 'error';
-					$messages[] = "Field 'common' must be a string or array of strings.";
+					$messages[] = "Field '$field' must be a string or array of strings.";
 				}
 			}
 
@@ -1109,11 +1110,82 @@
 			if ($imageName == null) {
 				$dockerFile = $this->getDockerfile($day);
 				if ($dockerFile != null) {
-					$imageName = 'aocbench-' . strtolower($this->getDirName(false)) . '-' . crc32($this->getRepo()) . ':' . crc32($dockerFile) . '-' . filemtime($dockerFile);
+					$imageName = 'aocbench-' . strtolower($this->getDirName(false)) . '-' . crc32($this->getRepo()) . ':' . $this->getBuildVersion($day);
 				}
 			}
 
 			return $imageName;
+		}
+
+		/**
+		 * Get the extra files that should trigger an image rebuild.
+		 *
+		 * @param int|null $day Day number.
+		 * @return Array of paths (files or directories).
+		 */
+		public function getBuildFiles($day = null) {
+			$files = $this->getAOCBenchConfig($day)['buildfiles'] ?? [];
+			if (!is_array($files)) { $files = [$files]; }
+
+			return array_values(array_filter($files, 'is_string'));
+		}
+
+		/**
+		 * Get a version for the Dockerfile and any buildfiles for the given day,
+		 * used as the image tag.
+		 *
+		 * This is `<crc>-<mtime>` where mtime is the newest modification time
+		 * of any of the files (directories are checked recursively, and their
+		 * own mtime counts so that removing a file from one changes it).
+		 *
+		 * crc is of the Dockerfile path, plus the buildfiles paths and whether
+		 * each exists if there are any, so that changing the list, or a listed
+		 * file being removed, also changes the version. With no buildfiles this
+		 * matches the tag used before buildfiles existed, so existing images
+		 * don't need rebuilding.
+		 *
+		 * @param int|null $day Day number.
+		 * @return String Version, or null if there is no Dockerfile.
+		 */
+		public function getBuildVersion($day = null) {
+			$dockerFile = $this->getDockerfile($day);
+			if ($dockerFile == null) { return null; }
+
+			$buildFiles = $this->getBuildFiles($day);
+			$crc = crc32($dockerFile);
+			if (!empty($buildFiles)) {
+				$listed = [$dockerFile => true];
+				foreach ($buildFiles as $path) {
+					$listed[$path] = file_exists($path);
+				}
+				$crc = crc32(json_encode($listed));
+			}
+
+			$mtime = filemtime($dockerFile);
+			foreach ($buildFiles as $path) {
+				$mtime = max($mtime, $this->getNewestMtime($path));
+			}
+
+			return $crc . '-' . $mtime;
+		}
+
+		/**
+		 * Get the newest modification time of a path, checking directories
+		 * recursively.
+		 *
+		 * @param string $path Path to check.
+		 * @return int Newest mtime, or 0 if the path doesn't exist.
+		 */
+		private function getNewestMtime($path) {
+			$mtime = @lstat($path)['mtime'] ?? 0;
+
+			if (is_dir($path) && !is_link($path)) {
+				foreach (array_diff(scandir($path), ['.', '..', '.git']) as $entry) {
+					$mtime = max($mtime, $this->getNewestMtime(rtrim($path, '/') . '/' . $entry));
+				}
+			}
+
+			return $mtime;
 		}
 
 		/**
@@ -1210,6 +1282,7 @@
 
 			if ($dockerFile != null) {
 				$common[] = $dockerFile;
+				$common = array_merge($common, $this->getBuildFiles($day));
 			}
 
 			return $common;
