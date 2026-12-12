@@ -75,7 +75,7 @@ An instance is affected if a participant uses that repo, the push is to the bran
 To check by hand whether a push would affect an instance, run `checkPush.php` in its directory, e.g. `./checkPush.php --repo https://github.com/ShaneMcC/aoc-2025 --commit <sha>`. It exits 0 if affected, 1 if not; `--help` lists the other options.
 
 ## Repo Requirements
-All repos need a `.aocbench.yaml` file in them to tell us how to run. A JSON schema for this file is available as [aocbench.schema.json](aocbench.schema.json). Many editors will use this directly if your start your config with:
+All repos need a `.aocbench.yaml` file in them to tell us how to run. A JSON schema for this file is available as [aocbench.schema.json](aocbench.schema.json). Many editors will use this directly if you start your config with:
 
 ```yaml
 # yaml-language-server: $schema=https://raw.githubusercontent.com/ShaneMcC/AoCBench/HEAD/aocbench.schema.json
@@ -111,9 +111,9 @@ language: PHP
 dockerfile: "docker/Dockerfile"
 
 ### Additional files that should trigger the image to be rebuilt when they change, such as
-### files that the Dockerfile copies into the image. Any entry can be a file or directory.
+### files that the Dockerfile copies into the image. Any entry can be a file or directory (globs are not expanded here).
 ### Paths are relative to the repo root. These also count as common files (see `common` below).
-### Ignored if `image` is used.
+### If `image` is used no build happens, but if a Dockerfile can still be found it and these still count as common files.
 ### Default: none
 # buildfiles:
 #  - docker/requirements.txt
@@ -165,7 +165,7 @@ cmd: "php /code/%day%/run.php --file %input%"
 # hyperfine: False
 
 ### Enable or disable using a shell for hyperfine runs (Default: disabled)
-### Default: True
+### Default: False
 # hyperfineshell: True
 
 ### [%] Environment vars to set on container
@@ -195,13 +195,13 @@ common:
 ### This is also the path that will be used to generate %inputpath%
 ### This should be relative to the `code` dir above, not `workdir`
 ### This file may be within a submodule, but if it is, the answerfile must also be part of the same submodule.
-### Default: `%day%/input.txt`
+### Default: `input.txt` inside `daypath` (`%day%/input.txt` with the default `daypath`)
 inputfile: "%day%/input.txt"
 
 ### [%] Path to per-day answer file used to validate other participant answers
 ### This should be relative to the `code` dir above, not `workdir`
 ### This file may be within a submodule, but if it is, the inputfile must also be part of the same submodule.
-### Default: `%day%/answers.txt`
+### Default: `answers.txt` inside `daypath` (`%day%/answers.txt` with the default `daypath`)
 answerfile: "%day%/answers.txt"
 
 ### Per-year or per-day overrides, for repos with multiple years in.

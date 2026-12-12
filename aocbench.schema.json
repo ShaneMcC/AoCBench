@@ -84,7 +84,7 @@
           ]
         },
         "dockerfile": {
-          "description": "Dockerfile to build the image from, or a list of paths where the first that exists is used. The image should only provide the environment, not compile the code. It is rebuilt when this or any buildfiles change. Defaults to a Dockerfile or Containerfile in .docker/, docker/ or the repo root.",
+          "description": "Dockerfile to build the image from, or a list of paths where the first that exists is used. The image should only provide the environment, not compile the code. It is rebuilt when this or any buildfiles change. Defaults (also if empty) to a Dockerfile or Containerfile in .docker/, docker/ or the repo root.",
           "oneOf": [
             {
               "type": "string"
@@ -93,8 +93,7 @@
               "type": "array",
               "items": {
                 "type": "string"
-              },
-              "minItems": 1
+              }
             }
           ],
           "examples": [
@@ -106,11 +105,18 @@
           ]
         },
         "buildfiles": {
-          "description": "Extra files, directories or globs that trigger an image rebuild when they change, such as files the Dockerfile copies in. Relative to the repo root. These also count as common files. Ignored when image is set.",
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
+          "description": "Extra files or directories, or a list of them, that trigger an image rebuild when they change, such as files the Dockerfile copies in. Relative to the repo root. Globs are not expanded for this. Whenever a Dockerfile is found these also count as common files, even if image is set.",
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ],
           "default": [],
           "examples": [
             [
@@ -222,29 +228,34 @@
           ]
         },
         "inputfile": {
-          "description": "Per-day input file, relative to code (not workdir). Replaced with other inputs, and used as input for other participants. If it is in a submodule, answerfile must be in the same one. Supports %day%, %zeroday%, %dayzero% and %year%.",
+          "description": "Per-day input file, relative to code (not workdir). Replaced with other inputs, and used as input for other participants. If it is in a submodule, answerfile must be in the same one. Supports %day%, %zeroday%, %dayzero% and %year%. Defaults to input.txt inside daypath.",
           "type": "string",
-          "default": "%day%/input.txt",
           "examples": [
             "%day%/input.txt",
             "inputs/%zeroday%.txt"
           ]
         },
         "answerfile": {
-          "description": "Per-day answer file (part 1 and part 2 answers on separate lines), relative to code (not workdir). Used to check other participants' answers. If it is in a submodule, inputfile must be in the same one. Supports %day%, %zeroday%, %dayzero% and %year%.",
+          "description": "Per-day answer file (part 1 and part 2 answers on separate lines), relative to code (not workdir). Used to check other participants' answers. If it is in a submodule, inputfile must be in the same one. Supports %day%, %zeroday%, %dayzero% and %year%. Defaults to answers.txt inside daypath.",
           "type": "string",
-          "default": "%day%/answers.txt",
           "examples": [
             "%day%/answers.txt",
             "answers/%zeroday%.txt"
           ]
         },
         "common": {
-          "description": "Files, directories or globs whose changes count as changing every day. Paths in submodules are ignored. Config file changes only count for days whose effective config changed. Placeholders are not supported.",
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
+          "description": "Files, directories or globs, or a list of them, whose changes count as changing every day. Paths in submodules are ignored. Config file changes only count for days whose effective config changed. Placeholders are not supported.",
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ],
           "default": [],
           "examples": [
             [
