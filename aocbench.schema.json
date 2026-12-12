@@ -1,0 +1,263 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/ShaneMcC/AoCBench/HEAD/aocbench.schema.json",
+  "title": "AoCBench participant config",
+  "description": "Configuration for AoCBench (https://github.com/ShaneMcC/AoCBench)",
+  "type": "object",
+  "required": [
+    "version"
+  ],
+  "$ref": "#/$defs/settings",
+  "properties": {
+    "version": {
+      "description": "Config file version. Must be 1.",
+      "enum": [
+        1,
+        "1"
+      ],
+      "default": 1
+    },
+    "overrides": {
+      "description": "Per-year (eg 2026) or per-day (eg 2025-10) config, for repos covering several years. Only overrides for the year being run apply, year first then day. Each option replaces the inherited value entirely (lists are not merged). Setting dockerfile without image drops any inherited image.",
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[0-9]{4}(-(0?[1-9]|1[0-9]|2[0-5]))?$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "$ref": "#/$defs/settings",
+        "unevaluatedProperties": false
+      },
+      "default": {},
+      "examples": [
+        {
+          "2025-10": {
+            "language": "Python",
+            "image": "python:3.12",
+            "cmd": "python scenario.py"
+          },
+          "2026": {
+            "image": "python:3.14"
+          }
+        }
+      ]
+    }
+  },
+  "unevaluatedProperties": false,
+  "$defs": {
+    "settings": {
+      "properties": {
+        "author": {
+          "description": "Repository author.",
+          "type": "string",
+          "examples": [
+            "Your Name"
+          ]
+        },
+        "language": {
+          "description": "Language used, or a list of languages.",
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ],
+          "examples": [
+            "PHP",
+            "Rust",
+            [
+              "C++",
+              "Python"
+            ]
+          ]
+        },
+        "versionprefix": {
+          "description": "Changing this invalidates all previous runs without needing a code change.",
+          "type": "string",
+          "examples": [
+            "1"
+          ]
+        },
+        "dockerfile": {
+          "description": "Dockerfile to build the image from, or a list of paths where the first that exists is used. The image should only provide the environment, not compile the code. It is rebuilt when this or any buildfiles change. Defaults to a Dockerfile or Containerfile in .docker/, docker/ or the repo root.",
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            }
+          ],
+          "examples": [
+            ".docker/Dockerfile",
+            [
+              "docker/Dockerfile",
+              "Dockerfile"
+            ]
+          ]
+        },
+        "buildfiles": {
+          "description": "Extra files, directories or globs that trigger an image rebuild when they change, such as files the Dockerfile copies in. Relative to the repo root. These also count as common files. Ignored when image is set.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "examples": [
+            [
+              "docker/requirements.txt"
+            ]
+          ]
+        },
+        "image": {
+          "description": "Docker image to use instead of building a Dockerfile. Takes priority over dockerfile.",
+          "type": "string",
+          "examples": [
+            "php:8.3-cli"
+          ]
+        },
+        "code": {
+          "description": "Where the repo checkout is mounted in the container.",
+          "type": "string",
+          "pattern": "^/",
+          "default": "/code",
+          "examples": [
+            "/code"
+          ]
+        },
+        "workdir": {
+          "description": "Directory commands are run from. Defaults to code. Supports %day%, %zeroday%, %dayzero%, %year% and %input%.",
+          "type": "string",
+          "pattern": "^[/%]",
+          "examples": [
+            "/code/%day%",
+            "/code"
+          ]
+        },
+        "persistence": {
+          "description": "Extra directories kept between container runs. The code directory is always kept, anything else is lost. Supports %day%, %zeroday%, %dayzero%, %year% and %input%.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^/"
+          },
+          "default": [],
+          "examples": [
+            [
+              "/tmp"
+            ],
+            [
+              "/usr/local/cargo/registry"
+            ]
+          ]
+        },
+        "runonce": {
+          "description": "Command to prepare a day, eg to compile it. It runs at least once before that day's cmd, possibly more than once and possibly in a separate container from cmd. Supports %day%, %zeroday%, %dayzero%, %year% and %input%.",
+          "type": "string",
+          "examples": [
+            "/code/docker/build.sh %day%",
+            "cargo build --release --bin day%zeroday%"
+          ]
+        },
+        "prerun": {
+          "description": "Command run before benchmarking, once per container per day. For quick environment tweaks, not compiling. Supports %day%, %zeroday%, %dayzero%, %year% and %input%.",
+          "type": "string",
+          "examples": [
+            "/code/docker/enableJit.sh"
+          ]
+        },
+        "cmd": {
+          "description": "Command that runs a day, benchmarked with hyperfine or time. Must be set, either at the top level or in the overrides for the year being run. Supports %day%, %zeroday%, %dayzero%, %year% and %input%.",
+          "type": "string",
+          "examples": [
+            "php /code/%day%/run.php --file %input%",
+            "./target/release/day%zeroday% %input%"
+          ]
+        },
+        "notty": {
+          "description": "Don't pass -it to docker run.",
+          "type": "boolean",
+          "default": false
+        },
+        "hyperfine": {
+          "description": "Use hyperfine for measurement. If disabled, time is used instead.",
+          "type": "boolean",
+          "default": true
+        },
+        "hyperfineshell": {
+          "description": "Run commands through a shell when using hyperfine.",
+          "type": "boolean",
+          "default": false
+        },
+        "environment": {
+          "description": "Environment variables for every container run, as KEY=VALUE. Supports %day%, %zeroday%, %dayzero%, %year% and %input%.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[^=]+="
+          },
+          "default": [],
+          "examples": [
+            [
+              "TIMED=1"
+            ]
+          ]
+        },
+        "daypath": {
+          "description": "Per-day code file or directory, used to check a day exists and whether it changed. Any change within a directory counts. Glob patterns are supported. Supports %day%, %zeroday%, %dayzero% and %year%.",
+          "type": "string",
+          "default": "%day%",
+          "examples": [
+            "%day%",
+            "src/bin/day%zeroday%.rs"
+          ]
+        },
+        "inputfile": {
+          "description": "Per-day input file, relative to code (not workdir). Replaced with other inputs, and used as input for other participants. If it is in a submodule, answerfile must be in the same one. Supports %day%, %zeroday%, %dayzero% and %year%.",
+          "type": "string",
+          "default": "%day%/input.txt",
+          "examples": [
+            "%day%/input.txt",
+            "inputs/%zeroday%.txt"
+          ]
+        },
+        "answerfile": {
+          "description": "Per-day answer file (part 1 and part 2 answers on separate lines), relative to code (not workdir). Used to check other participants' answers. If it is in a submodule, inputfile must be in the same one. Supports %day%, %zeroday%, %dayzero% and %year%.",
+          "type": "string",
+          "default": "%day%/answers.txt",
+          "examples": [
+            "%day%/answers.txt",
+            "answers/%zeroday%.txt"
+          ]
+        },
+        "common": {
+          "description": "Files, directories or globs whose changes count as changing every day. Paths in submodules are ignored. Config file changes only count for days whose effective config changed. Placeholders are not supported.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "examples": [
+            [
+              "common"
+            ],
+            [
+              "Cargo.toml",
+              "Cargo.lock",
+              "lib/*.rs"
+            ]
+          ]
+        }
+      }
+    }
+  }
+}
