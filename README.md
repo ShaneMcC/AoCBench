@@ -75,7 +75,11 @@ An instance is affected if a participant uses that repo, the push is to the bran
 To check by hand whether a push would affect an instance, run `checkPush.php` in its directory, e.g. `./checkPush.php --repo https://github.com/ShaneMcC/aoc-2025 --commit <sha>`. It exits 0 if affected, 1 if not; `--help` lists the other options.
 
 ## Repo Requirements
-All repos need a `.aocbench.yaml` file in them to tell us how to run.
+All repos need a `.aocbench.yaml` file in them to tell us how to run. A JSON schema for this file is available as [aocbench.schema.json](aocbench.schema.json). Many editors will use this directly if your start your config with:
+
+```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ShaneMcC/AoCBench/HEAD/aocbench.schema.json
+```
 
 Each individual day should be runable standalone, reading input from disk from the location specified in the `inputfile` setting.
 
